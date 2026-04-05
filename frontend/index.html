@@ -1,0 +1,366 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABC Security Architecture Demo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ── Header ─────────────────────────────────────────────────────────────── -->
+<header class="site-header">
+  <div class="header-inner">
+    <div class="logo">
+      <span class="logo-icon">&#9632;</span>
+      <span class="logo-text">ABC <strong>Security Architecture</strong></span>
+    </div>
+    <nav class="header-nav">
+      <a href="#flow" class="nav-link active">Flow</a>
+      <a href="#demo" class="nav-link">Live Demo</a>
+      <a href="#patterns" class="nav-link">Patterns</a>
+    </nav>
+    <div class="header-status">
+      <span class="status-dot" id="stackStatus"></span>
+      <span id="stackStatusText">Checking stack...</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- ── Architecture Flow ──────────────────────────────────────────────────── -->
+<section id="flow" class="section">
+  <h2 class="section-title">Authentication &amp; Authorization Flow</h2>
+  <p class="section-sub">Browser-to-DomainService: every hop, every enforcement point.</p>
+
+  <div class="flow-diagram">
+
+    <!-- Components row -->
+    <div class="flow-row components-row">
+      <div class="component browser">
+        <div class="comp-icon">&#128265;</div>
+        <div class="comp-label">Browser</div>
+        <div class="comp-sub">my.abc.com/portal</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component cloudflare">
+        <div class="comp-icon">&#9729;</div>
+        <div class="comp-label">Cloudflare</div>
+        <div class="comp-sub">Route to Azure subnet</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component apim">
+        <div class="comp-icon">&#127760;</div>
+        <div class="comp-label">APIM Gateway</div>
+        <div class="comp-sub">JWT validate&nbsp;&#183;&nbsp;OPA&nbsp;&#183;&nbsp;Rate limit</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component keycloak">
+        <div class="comp-icon">&#128274;</div>
+        <div class="comp-label">Keycloak SP</div>
+        <div class="comp-sub">abc-realm (OIDC SP)</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component webseal">
+        <div class="comp-icon">&#128100;</div>
+        <div class="comp-label">Webseal IDP</div>
+        <div class="comp-sub">MyABCSSO (on-prem)</div>
+      </div>
+    </div>
+
+    <!-- Second row -->
+    <div class="flow-row second-row">
+      <div class="component-spacer"></div>
+      <div class="flow-down-arrow">&#8595;</div>
+      <div class="component opa">
+        <div class="comp-icon">&#9878;</div>
+        <div class="comp-label">OPA</div>
+        <div class="comp-sub">Rego policies&nbsp;&#183;&nbsp;ARO</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component bff">
+        <div class="comp-icon">&#128736;</div>
+        <div class="comp-label">BFF / Edge</div>
+        <div class="comp-sub">Session&nbsp;&#183;&nbsp;Token cache&nbsp;&#183;&nbsp;Redis</div>
+      </div>
+      <div class="flow-arrow">&#8594;</div>
+      <div class="component domain">
+        <div class="comp-icon">&#128202;</div>
+        <div class="comp-label">Domain Services</div>
+        <div class="comp-sub">Zero auth code</div>
+      </div>
+    </div>
+
+    <!-- Auth flow callout -->
+    <div class="flow-callout">
+      <strong>Auth Code Flow:</strong>
+      Browser &#8594; APIM checks cookie &#8594; no session &#8594;
+      302 redirect to Keycloak SP &#8594; Keycloak SP federates to Webseal &#8594;
+      user authenticates &#8594; OIDC token returned &#8594; session stored in Redis &#8594;
+      httpOnly cookie set &#8594; APIM generates AuthZ JWT (with account claims) &#8594;
+      OPA validates &#8594; headers injected &#8594; Domain API responds.
+    </div>
+  </div>
+</section>
+
+
+<!-- ── Live Demo ──────────────────────────────────────────────────────────── -->
+<section id="demo" class="section">
+  <h2 class="section-title">Live Demo</h2>
+
+  <div class="demo-grid">
+
+    <!-- ── Left: Auth panel ───────────────────────────────────────────── -->
+    <div class="demo-panel auth-panel">
+      <h3 class="panel-title">1. Authenticate</h3>
+      <p class="panel-sub">
+        Login is handled via OIDC Auth Code + PKCE through Keycloak SP,
+        which federates to Webseal. Your browser never sees the JWT.
+      </p>
+
+      <div class="user-cards">
+        <div class="user-card" data-tier="basic" onclick="login('abc.user1', 'Password1!')">
+          <div class="user-avatar">&#128100;</div>
+          <div class="user-info">
+            <span class="user-name">abc.user1</span>
+            <span class="user-tier tier-basic">basic</span>
+          </div>
+          <div class="user-limits">20 req/min &middot; accounts: 3</div>
+        </div>
+        <div class="user-card" data-tier="premium" onclick="login('abc.user2', 'Password2!')">
+          <div class="user-avatar">&#11088;</div>
+          <div class="user-info">
+            <span class="user-name">abc.user2</span>
+            <span class="user-tier tier-premium">premium</span>
+          </div>
+          <div class="user-limits">100 req/min &middot; accounts: 2</div>
+        </div>
+        <div class="user-card" data-tier="admin" onclick="login('abc.admin', 'AdminPass!')">
+          <div class="user-avatar">&#128273;</div>
+          <div class="user-info">
+            <span class="user-name">abc.admin</span>
+            <span class="user-tier tier-admin">admin</span>
+          </div>
+          <div class="user-limits">unlimited &middot; all accounts</div>
+        </div>
+      </div>
+
+      <div id="sessionPanel" class="session-panel hidden">
+        <div class="session-header">
+          <span class="session-icon">&#9989;</span>
+          <span class="session-title">Active Session</span>
+          <button class="btn btn-sm btn-ghost" onclick="logout()">Logout</button>
+        </div>
+        <div class="session-fields">
+          <div class="session-field">
+            <span class="field-label">User</span>
+            <span class="field-value" id="sess-user">—</span>
+          </div>
+          <div class="session-field">
+            <span class="field-label">Email</span>
+            <span class="field-value" id="sess-email">—</span>
+          </div>
+          <div class="session-field">
+            <span class="field-label">Tier</span>
+            <span class="field-value" id="sess-tier">—</span>
+          </div>
+          <div class="session-field">
+            <span class="field-label">Accounts</span>
+            <span class="field-value" id="sess-accounts">—</span>
+          </div>
+          <div class="session-field">
+            <span class="field-label">AuthZ JWT exp</span>
+            <span class="field-value" id="sess-exp">—</span>
+          </div>
+          <div class="session-field">
+            <span class="field-label">Gateway</span>
+            <span class="field-value" id="sess-gateway">—</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Right: API Lab ─────────────────────────────────────────────── -->
+    <div class="demo-panel api-panel">
+      <h3 class="panel-title">2. API Request Lab</h3>
+      <p class="panel-sub">
+        All requests go through APIM &#8594; OPA. Results depend on your tier and account claims.
+      </p>
+
+      <div class="api-groups">
+
+        <div class="api-group">
+          <div class="api-group-label">Public</div>
+          <div class="api-buttons">
+            <button class="btn btn-api btn-public" onclick="callApi('GET','/api/health','health check — public endpoint, no auth')">
+              GET /api/health
+              <span class="btn-badge">public</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="api-group">
+          <div class="api-group-label">Profile (any auth'd user)</div>
+          <div class="api-buttons">
+            <button class="btn btn-api" onclick="callApi('GET','/api/profile','user profile — reads injected headers')">
+              GET /api/profile
+            </button>
+          </div>
+        </div>
+
+        <div class="api-group">
+          <div class="api-group-label">Accounts (account-level AuthZ via JWT claims)</div>
+          <div class="api-buttons">
+            <button class="btn btn-api" onclick="callApi('GET','/api/accounts','all user accounts')">
+              GET /api/accounts
+            </button>
+            <button class="btn btn-api" onclick="callOwnAccount()">
+              GET /api/accounts/{own}
+              <span class="btn-badge badge-dynamic">dynamic</span>
+            </button>
+            <button class="btn btn-api btn-danger" onclick="callApi('GET','/api/accounts/ACC999999','account not in your claims — OPA denies')">
+              GET /api/accounts/ACC999999
+              <span class="btn-badge badge-deny">403 expected</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="api-group">
+          <div class="api-group-label">Reports (premium + admin only)</div>
+          <div class="api-buttons">
+            <button class="btn btn-api btn-premium" onclick="callApi('GET','/api/reports/summary','portfolio summary — premium required')">
+              GET /api/reports/summary
+              <span class="btn-badge badge-premium">premium</span>
+            </button>
+            <button class="btn btn-api btn-premium" onclick="callApi('GET','/api/reports/performance','performance — premium required')">
+              GET /api/reports/performance
+              <span class="btn-badge badge-premium">premium</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="api-group">
+          <div class="api-group-label">Admin (admin only)</div>
+          <div class="api-buttons">
+            <button class="btn btn-api btn-admin" onclick="callApi('GET','/api/admin/users','all users — admin only')">
+              GET /api/admin/users
+              <span class="btn-badge badge-admin">admin</span>
+            </button>
+            <button class="btn btn-api btn-admin" onclick="callApi('GET','/api/admin/audit','audit log — admin only')">
+              GET /api/admin/audit
+              <span class="btn-badge badge-admin">admin</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="api-group">
+          <div class="api-group-label">Rate limit stress test</div>
+          <div class="api-buttons">
+            <button class="btn btn-api btn-stress" onclick="stressTest(25)" id="stressBtn">
+              &#9889; Fire 25 rapid requests
+              <span class="btn-badge">basic: 429 after 20 &middot; premium: survives</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+</section>
+
+
+<!-- ── Request Log ────────────────────────────────────────────────────────── -->
+<section id="log" class="section">
+  <div class="log-header">
+    <h3 class="panel-title">Request Log</h3>
+    <button class="btn btn-sm btn-ghost" onclick="clearLog()">Clear</button>
+  </div>
+  <div id="requestLog" class="request-log">
+    <div class="log-empty">No requests yet. Authenticate and try an endpoint above.</div>
+  </div>
+</section>
+
+
+<!-- ── Patterns Reference ─────────────────────────────────────────────────── -->
+<section id="patterns" class="section">
+  <h2 class="section-title">Patterns Implemented</h2>
+  <div class="patterns-grid">
+
+    <div class="pattern-card">
+      <div class="pattern-num">1</div>
+      <div class="pattern-body">
+        <strong>BFF Session Token</strong>
+        <p>Browser holds an opaque session ID only. JWT + refresh token live server-side in Redis. XSS cannot steal credentials.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">2</div>
+      <div class="pattern-body">
+        <strong>Offline JWT Validation</strong>
+        <p>APIM validates RS256 JWT locally — cert pinned in APIM cert store. Keycloak is off the hot path.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">3</div>
+      <div class="pattern-body">
+        <strong>Account-Level AuthZ via JWT Claims</strong>
+        <p>APIM calls Accounts API, embeds account IDs in short-lived AuthZ JWT. OPA + backend verify account ownership per request.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">4</div>
+      <div class="pattern-body">
+        <strong>OPA Fail-Closed Enforcement</strong>
+        <p>APIM calls OPA on every protected path. OPA unreachable or error &#8594; 403. Never fail-open.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">5</div>
+      <div class="pattern-body">
+        <strong>Header Injection (Zero Auth in Backend)</strong>
+        <p>Backends read x-user-id, x-user-tier, x-accounts headers. No JWT parsing, no SDK, no auth code required in any service.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">6</div>
+      <div class="pattern-body">
+        <strong>Identity-Keyed Rate Limiting</strong>
+        <p>Rate limits keyed on user ID (not IP). Corporate NAT won't cause cross-user throttling collisions.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">7</div>
+      <div class="pattern-body">
+        <strong>Webseal IDP Federation</strong>
+        <p>Keycloak SP federates to Webseal via OIDC. Enriches tokens with user_tier. APIM, OPA, and backends are IDP-agnostic.</p>
+      </div>
+    </div>
+
+    <div class="pattern-card">
+      <div class="pattern-num">8</div>
+      <div class="pattern-body">
+        <strong>Server-Side Token Refresh</strong>
+        <p>BFF session service detects token expiry and auto-refreshes using Keycloak refresh_token. Browser session_id never changes.</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>ABC Security Architecture Demo &middot; Azure APIM + Keycloak (SP) + Webseal (IDP) + OPA + BFF Session + Redis</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

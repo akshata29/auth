@@ -1,0 +1,74 @@
+﻿<!--
+  APIM Policy 03 — Generate AuthZ JWT with Account Claims
+  ========================================================
+  Scope: All authenticated APIs (after 02-accounts-claims.xml)
+  Apply at: API Management → All APIs → Design → Inbound processing
+
+  Generates a short-lived (15 min) JWT containing:
+    - sub:        user ID
+    - email:      user email
+    - user_tier:  basic | premium | admin
+    - accounts:   [ "ACC001001", "ACC002001", ... ]
+    - iss:        abc-apim
+    - iat / exp:  issue time / expiry
+
+  The AuthZ JWT is added as x-authz-token header for downstream services.
+  Domain services validate this token to perform account-level access checks.
+
+  Signing: HS256 with the key stored in APIM named-value "authz-signing-key".
+  In production: use RS256 with a certificate stored in APIM cert store.
+
+  Answers the requirement: "Is APIM equipped to generate a JWT token with claims?"
+  Answer: YES — via C# policy expressions.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!--
+      Build and sign the AuthZ JWT inline using C# HMACSHA256.
+      The signing key is stored in APIM Named Values as "authz-signing-key".
+    -->
+    <set-variable name="authzJwt" value="@{
+      var header  = Convert.ToBase64String(
+                      System.Text.Encoding.UTF8.GetBytes(@&quot;{&quot;&quot;alg&quot;&quot;:&quot;&quot;HS256&quot;&quot;,&quot;&quot;typ&quot;&quot;:&quot;&quot;JWT&quot;&quot;}&quot;))
+                      .TrimEnd('=').Replace('+','-').Replace('/','_');
+
+      long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+      var payloadObj = new Newtonsoft.Json.Linq.JObject {
+          [&quot;iss&quot;]       = &quot;abc-apim&quot;,
+          [&quot;sub&quot;]       = (string)context.Variables[&quot;userId&quot;],
+          [&quot;email&quot;]     = (string)context.Variables[&quot;userEmail&quot;],
+          [&quot;user_tier&quot;] = (string)context.Variables[&quot;userTier&quot;],
+          [&quot;accounts&quot;]  = Newtonsoft.Json.Linq.JArray.Parse(
+                              (string)context.Variables[&quot;accountsList&quot;]),
+          [&quot;iat&quot;] = now,
+          [&quot;exp&quot;] = now + 900
+      };
+      var payload = Convert.ToBase64String(
+                      System.Text.Encoding.UTF8.GetBytes(
+                        payloadObj.ToString(Newtonsoft.Json.Formatting.None)))
+                      .TrimEnd('=').Replace('+','-').Replace('/','_');
+
+      var signingInput = header + &quot;.&quot; + payload;
+      var key = System.Text.Encoding.UTF8.GetBytes(
+                  &quot;{{authz-signing-key}}&quot;);
+      var hmac = new System.Security.Cryptography.HMACSHA256(key);
+      var sig  = Convert.ToBase64String(
+                   hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(signingInput)))
+                   .TrimEnd('=').Replace('+','-').Replace('/','_');
+
+      return signingInput + &quot;.&quot; + sig;
+    }" />
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

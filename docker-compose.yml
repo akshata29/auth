@@ -1,0 +1,212 @@
+name: abc-auth-demo
+
+networks:
+  abc-net:
+    driver: bridge
+
+volumes:
+  valkey-data:
+
+services:
+
+  # ── Edge Proxy (Cloudflare simulation) ─────────────────────────────────────
+  abc-caddy:
+    image: caddy:2.7-alpine
+    container_name: abc-caddy
+    networks: [abc-net]
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend:/srv/frontend:ro
+    depends_on:
+      - abc-oauth2-proxy
+      - abc-keycloak
+
+  # ── Session Store (Redis-compatible / Valkey) ──────────────────────────────
+  abc-valkey:
+    image: valkey/valkey:8-alpine
+    container_name: abc-valkey
+    networks: [abc-net]
+    command: >
+      valkey-server
+        --requirepass ${VALKEY_PASSWORD}
+        --appendonly yes
+        --maxmemory 256mb
+        --maxmemory-policy allkeys-lru
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-a", "${VALKEY_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Keycloak — SP realm (abc-realm) + Webseal sim realm (webseal-sim) ─────
+  abc-keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: abc-keycloak
+    networks: [abc-net]
+    ports:
+      - "8180:8080"          # Admin console direct access (via Caddy: /auth/*)
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_URL: "http://abc.authstack.local/auth"
+      KC_HOSTNAME_ADMIN_URL: "http://abc.authstack.local/auth"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_PORT: "8080"
+      KC_HEALTH_ENABLED: "true"
+    command: start-dev
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q ':1F90 ' /proc/net/tcp 2>/dev/null || grep -q ':1F90 ' /proc/net/tcp6 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # ── Keycloak Setup (one-shot init container) ───────────────────────────────
+  abc-keycloak-setup:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile.setup
+    container_name: abc-keycloak-setup
+    networks: [abc-net]
+    environment:
+      KC_URL: http://abc-keycloak:8080/auth
+      KC_ADMIN: admin
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      OAUTH2_PROXY_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
+    depends_on:
+      abc-keycloak:
+        condition: service_healthy
+    restart: "no"
+
+  # ── oauth2-proxy — BFF session broker ─────────────────────────────────────
+  # Handles OIDC Auth Code + PKCE flow; stores JWT in Valkey; sets httpOnly cookie
+  abc-oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
+    container_name: abc-oauth2-proxy
+    networks: [abc-net]
+    command: ["--config=/etc/oauth2-proxy/oauth2-proxy.cfg"]
+    volumes:
+      - ./docker/oauth2-proxy/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro
+    environment:
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
+      # Full Redis URL with password — overrides the redis_connection_url in cfg
+      OAUTH2_PROXY_REDIS_CONNECTION_URL: redis://:${VALKEY_PASSWORD}@abc-valkey:6379
+    depends_on:
+      abc-keycloak:
+        condition: service_healthy
+      abc-valkey:
+        condition: service_healthy
+      abc-keycloak-setup:
+        condition: service_completed_successfully
+
+  # ── APIM Simulation Service ────────────────────────────────────────────────
+  # Simulates Azure APIM behaviour locally:
+  #   JWT validation, OPA enforcement, AuthZ JWT generation, header injection,
+  #   rate limiting, and reverse-proxy to domain API.
+  # In production, replace with Azure APIM Self-Hosted Gateway.
+  abc-apim-sim:
+    build:
+      context: ./apim-sim
+    container_name: abc-apim-sim
+    networks: [abc-net]
+    ports:
+      - "8003:8003"          # Direct health check access (bypasses oauth2-proxy)
+    environment:
+      OPA_URL: http://abc-opa:8181/v1/data/abc_authz/allow
+      ACCOUNTS_API_URL: http://abc-accounts-api:8000
+      DOMAIN_API_URL: http://abc-domain-api:8002
+      AUTHZ_SIGNING_KEY: ${AUTHZ_SIGNING_KEY}
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@abc-valkey:6379
+    depends_on:
+      abc-valkey:
+        condition: service_healthy
+      abc-opa:
+        condition: service_started
+      abc-accounts-api:
+        condition: service_started
+      abc-domain-api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8003/health')\" 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── OPA — Open Policy Agent ────────────────────────────────────────────────
+  abc-opa:
+    image: openpolicyagent/opa:0.63.0
+    container_name: abc-opa
+    networks: [abc-net]
+    ports:
+      - "8181:8181"          # OPA REST API (dev visibility)
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --log-level=info
+      - --log-format=json
+      - /policies
+    volumes:
+      - ./docker/opa/policies:/policies:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8181/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Accounts API ──────────────────────────────────────────────────────────
+  # Returns the list of account IDs a user is authorised to access.
+  # In production this wraps the real Accounts domain service.
+  abc-accounts-api:
+    build:
+      context: ./accounts-api
+    container_name: abc-accounts-api
+    networks: [abc-net]
+    environment:
+      PORT: "8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── Domain API ────────────────────────────────────────────────────────────
+  # Demo ABC backend. Contains zero auth code.
+  # Trusts headers APIM injects: x-user-id, x-user-tier, x-accounts, etc.
+  abc-domain-api:
+    build:
+      context: ./domain-api
+    container_name: abc-domain-api
+    networks: [abc-net]
+    environment:
+      PORT: "8002"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8002/api/health')\" 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+# ── Optional: Azure APIM Self-Hosted Gateway ──────────────────────────────
+# To use the real Azure APIM gateway instead of abc-apim-sim:
+#   1. Set APIM_ENDPOINT and APIM_GATEWAY_TOKEN in .env
+#   2. Run: docker compose --profile azure up
+  abc-apim-gateway:
+    image: mcr.microsoft.com/azure-api-management/gateway:v2
+    container_name: abc-apim-gateway
+    profiles: [azure]
+    networks: [abc-net]
+    environment:
+      config.service.endpoint: ${APIM_ENDPOINT:-https://your-apim.management.azure-api.net}
+      config.service.auth: "GatewayKey ${APIM_GATEWAY_TOKEN:-placeholder}"
+      RuntimeConfigurations__Backend__Scheme: http
+    depends_on:
+      abc-oauth2-proxy:
+        condition: service_started

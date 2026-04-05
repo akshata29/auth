@@ -1,0 +1,45 @@
+﻿# Caddyfile — ABC Auth Demo Edge Proxy
+# Simulates Cloudflare → Azure Application Gateway routing layer.
+#
+# Traffic map:
+#   /auth/*            → Keycloak (IdP + SP realm admin)
+#   /oauth2/*          → oauth2-proxy (OIDC callback & sign-out)
+#   /api/*             → oauth2-proxy → APIM sim → Domain API   (auth-gated)
+#   /session-api/*     → oauth2-proxy → APIM sim                (auth-gated)
+#   /opa/*             → OPA REST API  (dev visibility only)
+#   /*                 → Frontend static files
+
+http://abc.authstack.local {
+
+    # ── Keycloak (IDP / SP realm) ─────────────────────────────────────────
+    handle /auth/* {
+        reverse_proxy abc-keycloak:8080
+    }
+
+    # ── oauth2-proxy OIDC endpoints ───────────────────────────────────────
+    handle /oauth2/* {
+        reverse_proxy abc-oauth2-proxy:4180
+    }
+
+    # ── Auth-gated API traffic (goes through oauth2-proxy → APIM sim) ─────
+    handle /api/* {
+        reverse_proxy abc-oauth2-proxy:4180
+    }
+
+    handle /session-api/* {
+        reverse_proxy abc-oauth2-proxy:4180
+    }
+
+    # ── OPA Admin API (dev only — remove in production) ───────────────────
+    handle /opa/* {
+        uri strip_prefix /opa
+        reverse_proxy abc-opa:8181
+    }
+
+    # ── Frontend static SPA ───────────────────────────────────────────────
+    handle {
+        root * /srv/frontend
+        file_server
+        try_files {path} /index.html
+    }
+}

@@ -1,0 +1,68 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+lib/
+lib64/
+*.so
+.venv/
+venv/
+env/
+ENV/
+
+# Docker
+docker-compose.override.yml
+
+# Keycloak / local data volumes
+data/
+volumes/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/settings.json
+.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Certs / secrets
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Node (frontend tooling, if added later)
+node_modules/
+npm-debug.log*
+
+# Locust results
+locust_report*
+*.csv
+DEMO-GUIDE.md

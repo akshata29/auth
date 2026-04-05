@@ -1,0 +1,80 @@
+﻿<!--
+  APIM Policy 01 — JWT Validation & Session Resolution
+  =====================================================
+  Scope: All APIs (global inbound policy)
+  Apply at: API Management → All APIs → Design → Inbound processing
+
+  This policy:
+    1. Skips auth for public health paths
+    2. Validates RS256 JWT from the Authorization header
+       OR resolves the browser session cookie via the session service
+    3. Extracts user identity claims into context variables
+    4. Proceeds to next policy in the chain
+
+  Mirrors the abc-apim-sim middleware step 1–2.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!-- ── 1. Public paths bypass auth ───────────────────────────────── -->
+    <choose>
+      <when condition="@(context.Request.Url.Path.EndsWith("/health"))">
+        <return-response>
+          <set-status code="200" reason="OK" />
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>{"status":"ok","gateway":"apim"}</set-body>
+        </return-response>
+      </when>
+    </choose>
+
+    <!-- ── 2a. Offline JWT validation (RS256, no Keycloak round-trip) ── -->
+    <!--
+      The Keycloak RS256 signing certificate is stored once in APIM's
+      certificate store as "keycloak-signing-cert". JWT verified locally —
+      Keycloak availability does NOT affect request latency.
+    -->
+    <validate-jwt header-name="Authorization"
+      require-expiration-time="true"
+      require-signed-tokens="true"
+      output-token-variable-name="jwt"
+      failed-validation-httpcode="401"
+      failed-validation-error-message="Unauthorized — invalid or missing token">
+      <issuer-signing-keys>
+        <key certificate-id="keycloak-signing-cert" />
+      </issuer-signing-keys>
+      <issuers>
+        <issuer>http://abc.authstack.local/auth/realms/abc-realm</issuer>
+        <!-- Add production issuer below -->
+        <!-- <issuer>https://keycloak.yourdomain.com/auth/realms/abc-realm</issuer> -->
+      </issuers>
+      <required-claims>
+        <claim name="sub" match="all" />
+      </required-claims>
+    </validate-jwt>
+
+    <!-- ── 2b. Extract claims into context variables ──────────────────── -->
+    <set-variable name="userId"    value="@((string)((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("sub", ""))" />
+    <set-variable name="userEmail" value="@((string)((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("email", ""))" />
+    <set-variable name="userTier"  value="@((string)((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("user_tier", "basic"))" />
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+    <return-response>
+      <set-status code="401" reason="Unauthorized" />
+      <set-header name="Content-Type" exists-action="override">
+        <value>application/json</value>
+      </set-header>
+      <set-body>@("{\"statusCode\":401,\"message\":\"" + context.LastError.Message + "\",\"enforced_by\":\"APIM\"}")</set-body>
+    </return-response>
+  </on-error>
+</policies>

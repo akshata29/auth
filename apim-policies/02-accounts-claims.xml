@@ -1,0 +1,69 @@
+﻿<!--
+  APIM Policy 02 — Fetch Account Claims from Accounts Service
+  ============================================================
+  Scope: All authenticated APIs (after 01-jwt-validate.xml)
+  Apply at: API Management → All APIs → Design → Inbound processing (after base)
+
+  Calls the Accounts API to retrieve the user's authorised account IDs.
+  The account list is injected into the AuthZ JWT in policy 03.
+
+  Cached per user for 60 seconds to reduce Accounts API load on high-throughput paths.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!-- ── Check cache for this user's account list ──────────────────── -->
+    <cache-lookup-value key="@("accounts:" + (string)context.Variables["userId"])"
+      variable-name="cachedAccounts"
+      default-value=""
+      caching-type="internal" />
+
+    <choose>
+      <!-- Cache hit — skip the backend call -->
+      <when condition="@(!string.IsNullOrEmpty((string)context.Variables["cachedAccounts"]))">
+        <set-variable name="accountsList" value="@((string)context.Variables["cachedAccounts"])" />
+      </when>
+
+      <!-- Cache miss — call Accounts API -->
+      <otherwise>
+        <send-request mode="new" response-variable-name="accountsResponse" timeout="3" ignore-error="true">
+          <set-url>@($"http://abc-accounts-api:8000/accounts/{(string)context.Variables["userId"]}")</set-url>
+          <set-method>GET</set-method>
+          <set-header name="x-internal-caller" exists-action="override">
+            <value>apim</value>
+          </set-header>
+        </send-request>
+
+        <choose>
+          <when condition="@(context.Variables.GetValueOrDefault<IResponse>("accountsResponse")?.StatusCode == 200)">
+            <set-variable name="accountsList" value="@{
+              var resp = context.Variables.GetValueOrDefault<IResponse>("accountsResponse");
+              var body = resp.Body.As<JObject>(preserveContent: true);
+              return body["accounts"]?.ToString() ?? "[]";
+            }" />
+            <!-- Cache for 60 seconds -->
+            <cache-store-value key="@("accounts:" + (string)context.Variables["userId"])"
+              value="@((string)context.Variables["accountsList"])"
+              duration="60"
+              caching-type="internal" />
+          </when>
+          <otherwise>
+            <!-- Accounts API unavailable — continue with empty list (fail-open for profile, fail-closed via OPA) -->
+            <set-variable name="accountsList" value="[]" />
+          </otherwise>
+        </choose>
+      </otherwise>
+    </choose>
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

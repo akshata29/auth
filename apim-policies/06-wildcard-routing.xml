@@ -1,0 +1,56 @@
+﻿<!--
+  APIM Policy 06 — Wildcard URL Routing
+  ======================================
+  Scope: API-level (applied per API definition)
+  Apply at: API Management → <Your API> → Design → Inbound processing
+
+  Generic routing policy that maps inbound paths to backend services
+  using wildcard matching rather than absolute paths.
+
+  Requirements addressed:
+    "Routing policies to be generic, e.g. routing based on wildcard instead of absolute path."
+    "Can we relay session IDs or browser cookies to identify the user session?"
+
+  Pattern: all /api/{service}/{*} calls route to the appropriate ARO backend.
+  The path suffix is preserved so the backend receives the original path.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!--
+      Extract the target service from the URL segment:
+        /api/accounts/{*}    → abc-accounts-api
+        /api/reports/{*}     → abc-domain-api (reporting module)
+        /api/transactions/{*}→ abc-domain-api (transactions module)
+        /api/admin/{*}       → abc-domain-api (admin module)
+        /api/{anything}/{*}  → abc-domain-api (default)
+    -->
+    <set-variable name="targetService" value="@{
+      var path = context.Request.Url.Path.ToLower();
+      if (path.StartsWith("/api/accounts"))   return "http://abc-accounts-api:8000";
+      return "http://abc-domain-api:8002";
+    }" />
+
+    <!-- Relay inbound session headers to backend for session management -->
+    <set-header name="x-forwarded-session" exists-action="skip">
+      <value>@(context.Request.Headers.GetValueOrDefault("x-session-id", ""))</value>
+    </set-header>
+    <set-header name="x-forwarded-for" exists-action="override">
+      <value>@(context.Request.IpAddress)</value>
+    </set-header>
+
+    <!-- Route to extracted backend service -->
+    <set-backend-service base-url="@((string)context.Variables["targetService"])" />
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

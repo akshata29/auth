@@ -1,0 +1,106 @@
+﻿<!--
+  APIM Policy 04 — OPA Policy Enforcement (Fail-Closed)
+  =======================================================
+  Scope: All protected APIs (after 03-authz-token.xml)
+  Apply at: API Management → All APIs → Design → Inbound processing
+
+  Sends the request context to Open Policy Agent and enforces the decision.
+  Fail-closed: any OPA error (timeout, 5xx, unreachable) returns 403.
+
+  OPA input contract:
+    {
+      "input": {
+        "path":      "/api/accounts/ACC001001",
+        "method":    "GET",
+        "user_id":   "abc.user1",
+        "user_tier": "basic",
+        "accounts":  ["ACC001001", "ACC001002"]
+      }
+    }
+
+  OPA response:
+    { "result": true }   → allow
+    { "result": false }  → deny (403)
+
+  Production note: Cache OPA decisions in APIM for 30s keyed on
+  "user_id + path + method" to keep OPA off the critical hot path.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!-- ── Call OPA ───────────────────────────────────────────────────── -->
+    <send-request mode="new" response-variable-name="opaResponse" timeout="2" ignore-error="false">
+      <set-url>http://abc-opa:8181/v1/data/abc_authz/allow</set-url>
+      <set-method>POST</set-method>
+      <set-header name="Content-Type" exists-action="override">
+        <value>application/json</value>
+      </set-header>
+      <set-body>@{
+        var input = new Newtonsoft.Json.Linq.JObject {
+            ["input"] = new Newtonsoft.Json.Linq.JObject {
+                ["path"]      = context.Request.Url.Path,
+                ["method"]    = context.Request.Method,
+                ["user_id"]   = (string)context.Variables["userId"],
+                ["user_tier"] = (string)context.Variables["userTier"],
+                ["accounts"]  = Newtonsoft.Json.Linq.JArray.Parse(
+                                    (string)context.Variables["accountsList"])
+            }
+        };
+        return input.ToString(Newtonsoft.Json.Formatting.None);
+      }</set-body>
+    </send-request>
+
+    <!-- ── Evaluate OPA response — fail-closed ───────────────────────── -->
+    <choose>
+      <!-- OPA unreachable or server error → DENY (fail-closed) -->
+      <when condition="@(context.Variables.GetValueOrDefault<IResponse>("opaResponse") == null ||
+                         context.Variables.GetValueOrDefault<IResponse>("opaResponse").StatusCode != 200)">
+        <return-response>
+          <set-status code="403" reason="Forbidden" />
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>{"statusCode":403,"message":"Access denied — policy engine unavailable","enforced_by":"APIM-failsafe"}</set-body>
+        </return-response>
+      </when>
+
+      <!-- OPA returned false → DENY -->
+      <when condition="@{
+        var resp = context.Variables.GetValueOrDefault<IResponse>("opaResponse");
+        var body = resp.Body.As<JObject>(preserveContent: true);
+        return body["result"]?.ToObject<bool>() != true;
+      }">
+        <return-response>
+          <set-status code="403" reason="Forbidden" />
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>@{
+            return @"{""statusCode"":403,""message"":""Access denied — OPA policy rejected"",""enforced_by"":""OPA"",""path"":""" +
+                   context.Request.Url.Path + @"""}";
+          }</set-body>
+        </return-response>
+      </when>
+    </choose>
+    <!-- OPA returned true → allow, continue pipeline -->
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+    <!-- Any exception during OPA call → 403 (fail-closed) -->
+    <return-response>
+      <set-status code="403" reason="Forbidden" />
+      <set-header name="Content-Type" exists-action="override">
+        <value>application/json</value>
+      </set-header>
+      <set-body>{"statusCode":403,"message":"Access denied — policy evaluation error","enforced_by":"APIM-failsafe"}</set-body>
+    </return-response>
+  </on-error>
+</policies>

@@ -1,0 +1,98 @@
+﻿<!--
+  APIM Policy 05 — Header Injection + Rate Limiting
+  ==================================================
+  Scope: All authenticated APIs (after 04-opa-enforce.xml)
+  Apply at: API Management → All APIs → Design → Inbound processing (final step)
+
+  Injects user-context headers before forwarding to backend.
+  Applies per-user rate limiting keyed on user ID (not IP address).
+
+  Injected headers (backend trusts these; reads them instead of auth code):
+    x-user-id             Keycloak sub claim
+    x-user-email          User email
+    x-user-tier           basic | premium | admin | m2m
+    x-authz-token         Short-lived JWT with account claims
+    x-accounts            JSON array of authorised account IDs
+    x-gateway             "apim" (origin marker)
+    x-authenticated-user  Duplicate of x-user-id (legacy header format)
+    x-auth-realm          "abc-realm"
+
+  Rate limits:
+    basic   — 20  req/min  (429 after limit)
+    premium — 100 req/min
+    admin   — unlimited (no policy applied)
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!-- ── Rate limiting by user identity (not IP address) ───────────── -->
+    <choose>
+      <!-- basic: 20 req/min -->
+      <when condition="@((string)context.Variables["userTier"] == "basic")">
+        <rate-limit-by-key
+          calls="20"
+          renewal-period="60"
+          counter-key="@((string)context.Variables["userId"])"
+          remaining-calls-variable-name="remainingCalls"
+          retry-after-header-name="Retry-After"
+          retry-after-variable-name="retryAfter" />
+      </when>
+      <!-- premium: 100 req/min -->
+      <when condition="@((string)context.Variables["userTier"] == "premium")">
+        <rate-limit-by-key
+          calls="100"
+          renewal-period="60"
+          counter-key="@((string)context.Variables["userId"])"
+          remaining-calls-variable-name="remainingCalls"
+          retry-after-header-name="Retry-After"
+          retry-after-variable-name="retryAfter" />
+      </when>
+      <!-- admin / m2m: no rate limit -->
+    </choose>
+
+    <!-- ── Inject user-context headers ───────────────────────────────── -->
+    <set-header name="x-user-id" exists-action="override">
+      <value>@((string)context.Variables["userId"])</value>
+    </set-header>
+    <set-header name="x-user-email" exists-action="override">
+      <value>@((string)context.Variables["userEmail"])</value>
+    </set-header>
+    <set-header name="x-user-tier" exists-action="override">
+      <value>@((string)context.Variables["userTier"])</value>
+    </set-header>
+    <set-header name="x-authz-token" exists-action="override">
+      <value>@((string)context.Variables["authzJwt"])</value>
+    </set-header>
+    <set-header name="x-accounts" exists-action="override">
+      <value>@((string)context.Variables["accountsList"])</value>
+    </set-header>
+    <set-header name="x-gateway" exists-action="override">
+      <value>apim</value>
+    </set-header>
+    <set-header name="x-authenticated-user" exists-action="override">
+      <value>@((string)context.Variables["userId"])</value>
+    </set-header>
+    <set-header name="x-auth-realm" exists-action="override">
+      <value>abc-realm</value>
+    </set-header>
+
+    <!-- ── Strip original Authorization header before forwarding ──────── -->
+    <!-- Backend only receives injected x-* headers, never the raw JWT -->
+    <set-header name="Authorization" exists-action="delete" />
+
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+    <!-- Expose rate-limit remaining header to clients -->
+    <set-header name="X-Rate-Limit-Remaining" exists-action="override">
+      <value>@(context.Variables.GetValueOrDefault<int>("remainingCalls", -1).ToString())</value>
+    </set-header>
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>
