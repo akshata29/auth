@@ -79,6 +79,62 @@ allow if {
     startswith(input.path, "/api/admin")
 }
 
+# ── Portal API rules (mirror /api/* for /portal-api/*) ───────────────────────
+
+# 9. Portal health — public
+allow if {
+    input.path == "/portal-api/health"
+}
+
+# 10. Portal me / dashboard / accounts list — any authenticated user
+allow if {
+    input.method == "GET"
+    input.path in {"/portal-api/me", "/portal-api/dashboard", "/portal-api/accounts"}
+    input.user_id != ""
+}
+
+# 11. Portal account detail — user must own the account
+allow if {
+    input.method == "GET"
+    startswith(input.path, "/portal-api/accounts/")
+    not endswith(input.path, "/transactions")
+    not endswith(input.path, "/transfer")
+    account_id := account_from_path(input.path)
+    account_id in input.accounts
+}
+
+# 12. Portal transactions — premium / admin, account must be owned
+allow if {
+    input.method == "GET"
+    startswith(input.path, "/portal-api/accounts/")
+    endswith(input.path, "/transactions")
+    input.user_tier in {"premium", "admin"}
+    account_id := account_from_path(input.path)
+    account_id in input.accounts
+}
+
+# 13. Portal transfer — premium / admin, source account must be owned
+allow if {
+    input.method == "POST"
+    startswith(input.path, "/portal-api/accounts/")
+    endswith(input.path, "/transfer")
+    input.user_tier in {"premium", "admin"}
+    account_id := account_from_path(input.path)
+    account_id in input.accounts
+}
+
+# 14. Portal reports — premium / admin
+allow if {
+    input.user_tier in {"premium", "admin"}
+    startswith(input.path, "/portal-api/reports")
+}
+
+# 15. Portal admin — admin only
+allow if {
+    input.user_tier == "admin"
+    startswith(input.path, "/portal-api/admin")
+}
+
 # ── 9. Genesys / external consumer M2M — client_credentials grant ────────────
 # External consumers (Genesys) use client_credentials, not user sessions.
 # They are identified by user_tier == "m2m" and a service account in claims.

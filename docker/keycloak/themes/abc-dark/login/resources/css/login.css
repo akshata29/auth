@@ -1,0 +1,252 @@
+/* ======================================================
+   ABC Dark Login Theme — Keycloak 24
+   Palette matches the React portal dark theme:
+     page bg  : #0d1117
+     card bg  : #161b22
+     input bg : #1c2128
+     accent   : #7986cb  (indigo-300)
+     text     : rgba(240,246,252,0.9)
+   ====================================================== */
+
+/* ── Page background ── */
+body,
+.login-pf-page {
+  background-color: #0d1117 !important;
+  background-image: none !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+}
+
+/* ── Outer container ── */
+#kc-container,
+#kc-container-wrapper {
+  background-color: #0d1117 !important;
+}
+
+/* ── Header (realm display name) ── */
+#kc-header,
+#kc-header-wrapper {
+  background-color: #0d1117 !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+  text-shadow: none !important;
+}
+
+#kc-header-wrapper h1,
+#kc-header-wrapper span,
+#kc-header-wrapper .welcome-header h1 {
+  color: rgba(240, 246, 252, 0.9) !important;
+}
+
+/* ── Login card ── */
+.card-pf,
+#kc-content,
+#kc-content-wrapper {
+  background-color: #161b22 !important;
+  border: 1px solid rgba(240, 246, 252, 0.1) !important;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* ── All text inside the form ── */
+#kc-form,
+#kc-form-login,
+#kc-info-message,
+#kc-page-title,
+.instruction,
+.form-group label,
+p, h1, h2, h3, h4, h5, span {
+  color: rgba(240, 246, 252, 0.9) !important;
+}
+
+/* ── Form inputs ── */
+input.form-control,
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="tel"],
+select.form-control,
+textarea.form-control {
+  background-color: #1c2128 !important;
+  border: 1px solid rgba(240, 246, 252, 0.15) !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+  border-radius: 6px !important;
+}
+
+input.form-control::placeholder,
+input[type="text"]::placeholder,
+input[type="password"]::placeholder,
+input[type="email"]::placeholder {
+  color: rgba(240, 246, 252, 0.35) !important;
+}
+
+input.form-control:focus,
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="email"]:focus {
+  background-color: #1c2128 !important;
+  border-color: #7986cb !important;
+  box-shadow: 0 0 0 2px rgba(121, 134, 203, 0.25) !important;
+  outline: none !important;
+}
+
+/* ── Autofill override (browsers inject their own bg on autofill) ── */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 100px #1c2128 inset !important;
+  -webkit-text-fill-color: rgba(240, 246, 252, 0.9) !important;
+  caret-color: rgba(240, 246, 252, 0.9) !important;
+  border-color: rgba(240, 246, 252, 0.15) !important;
+}
+
+/* ── Primary (login) button ── */
+.btn-primary,
+.btn.btn-primary,
+input[type="submit"].btn-primary,
+button[type="submit"],
+#kc-login {
+  background-color: #7986cb !important;
+  background-image: none !important;
+  border: 1px solid #7986cb !important;
+  color: #fff !important;
+  font-weight: 600 !important;
+  border-radius: 6px !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+.btn-primary:hover,
+.btn.btn-primary:hover,
+input[type="submit"].btn-primary:hover,
+button[type="submit"]:hover {
+  background-color: #5c6bc0 !important;
+  border-color: #5c6bc0 !important;
+  color: #fff !important;
+}
+
+.btn-primary:focus,
+.btn.btn-primary:focus {
+  outline: 2px solid rgba(121, 134, 203, 0.5) !important;
+  outline-offset: 2px !important;
+}
+
+/* ── Default / secondary buttons ── */
+.btn-default,
+.btn.btn-default {
+  background-color: #1c2128 !important;
+  background-image: none !important;
+  border: 1px solid rgba(240, 246, 252, 0.2) !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+  border-radius: 6px !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+.btn-default:hover {
+  background-color: rgba(121, 134, 203, 0.12) !important;
+  border-color: rgba(121, 134, 203, 0.4) !important;
+}
+
+/* ── Links ── */
+a,
+a:visited,
+#kc-registration a,
+#kc-form-options a {
+  color: #7986cb !important;
+}
+
+a:hover {
+  color: #9fa8da !important;
+  text-decoration: underline !important;
+}
+
+/* ── "Remember me" checkbox label ── */
+.checkbox label,
+#rememberMe + label {
+  color: rgba(240, 246, 252, 0.7) !important;
+}
+
+/* ── Divider between login form and registration link ── */
+hr,
+.login-pf-page hr {
+  border-top-color: rgba(240, 246, 252, 0.1) !important;
+}
+
+/* ── Alert / error banners ── */
+.alert {
+  border-radius: 6px !important;
+  border-left-width: 4px !important;
+}
+
+.alert-error,
+.alert-danger {
+  background-color: rgba(239, 83, 80, 0.12) !important;
+  border-color: rgba(239, 83, 80, 0.5) !important;
+  color: #ef9a9a !important;
+}
+
+.alert-error .pficon,
+.alert-danger .pficon {
+  color: #ef5350 !important;
+}
+
+.alert-success {
+  background-color: rgba(76, 175, 80, 0.12) !important;
+  border-color: rgba(76, 175, 80, 0.5) !important;
+  color: #a5d6a7 !important;
+}
+
+.alert-info,
+.alert-warning {
+  background-color: rgba(121, 134, 203, 0.12) !important;
+  border-color: rgba(121, 134, 203, 0.4) !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+}
+
+/* ── Social / IDP provider buttons ── */
+.zocial,
+.social-section button {
+  background-color: #1c2128 !important;
+  background-image: none !important;
+  border: 1px solid rgba(240, 246, 252, 0.15) !important;
+  color: rgba(240, 246, 252, 0.9) !important;
+  text-shadow: none !important;
+  border-radius: 6px !important;
+}
+
+.zocial:hover,
+.social-section button:hover {
+  background-color: rgba(121, 134, 203, 0.15) !important;
+  border-color: rgba(121, 134, 203, 0.4) !important;
+}
+
+/* ── Registration section at bottom ── */
+#kc-registration,
+#kc-registration-container {
+  border-top: 1px solid rgba(240, 246, 252, 0.1) !important;
+  color: rgba(240, 246, 252, 0.7) !important;
+}
+
+/* ── Input group addon (e.g., password toggle icon) ── */
+.input-group-addon {
+  background-color: #1c2128 !important;
+  border-color: rgba(240, 246, 252, 0.15) !important;
+  color: rgba(240, 246, 252, 0.5) !important;
+}
+
+/* ── Scrollbar (webkit) ── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d1117;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(121, 134, 203, 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(121, 134, 203, 0.5);
+}

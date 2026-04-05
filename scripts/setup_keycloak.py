@@ -124,13 +124,22 @@ def create_user(realm: str, username: str, password: str,
 
 def create_client(realm: str, client_id: str, secret: str,
                   redirect_uris: list, token: str) -> str:
-    # Return existing secret if client exists
+    # Return existing secret if client exists, but update redirectUris if needed
     r = api("GET", f"/realms/{realm}/clients?clientId={client_id}", token)
     if r.status_code == 200 and r.json():
-        cid = r.json()[0]["id"]
+        client_data = r.json()[0]
+        cid = client_data["id"]
         r2 = api("GET", f"/realms/{realm}/clients/{cid}/client-secret", token)
         existing_secret = r2.json().get("value", secret) if r2.status_code == 200 else secret
-        print(f"  [skip] Client '{client_id}' already exists in '{realm}'")
+        existing_uris = set(client_data.get("redirectUris", []))
+        new_uris = set(redirect_uris)
+        if not new_uris.issubset(existing_uris):
+            updated = client_data.copy()
+            updated["redirectUris"] = list(existing_uris | new_uris)
+            api("PUT", f"/realms/{realm}/clients/{cid}", token, json=updated)
+            print(f"  [upd] Client '{client_id}' redirect URIs updated in '{realm}'")
+        else:
+            print(f"  [skip] Client '{client_id}' already exists in '{realm}'")
         return existing_secret
 
     payload = {
@@ -217,7 +226,8 @@ def add_identity_provider(target_realm: str, alias: str,
             "defaultScope":      "openid email profile",
             "validateSignature": "false",
             "useJwksUrl":        "true",
-            "syncMode":          "IMPORT",
+            # FORCE: re-sync user attributes on every login (not just first broker login)
+            "syncMode":          "FORCE",
         },
     }
     r = api("POST", f"/realms/{target_realm}/identity-provider/instances", token, json=payload)
@@ -231,10 +241,21 @@ def add_idp_attribute_mapper(target_realm: str, idp_alias: str,
     r = api("GET",
             f"/realms/{target_realm}/identity-provider/instances/{idp_alias}/mappers",
             token)
-    existing = [m["name"] for m in (r.json() if r.status_code == 200 else [])]
+    existing = {m["name"]: m for m in (r.json() if r.status_code == 200 else [])}
     name = f"map-{claim}"
     if name in existing:
-        print(f"  [skip] IDP mapper '{name}' already exists")
+        # Update syncMode to FORCE if needed
+        m = existing[name]
+        if m.get("config", {}).get("syncMode") == "FORCE":
+            print(f"  [skip] IDP mapper '{name}' already exists with FORCE sync")
+            return
+        mid = m["id"]
+        m.setdefault("config", {})["syncMode"] = "FORCE"
+        r2 = api("PUT",
+                 f"/realms/{target_realm}/identity-provider/instances/{idp_alias}/mappers/{mid}",
+                 token, json=m)
+        r2.raise_for_status()
+        print(f"  [upd] IDP mapper '{name}' -> syncMode=FORCE")
         return
 
     payload = {
@@ -244,7 +265,8 @@ def add_idp_attribute_mapper(target_realm: str, idp_alias: str,
         "config": {
             "claim":     claim,
             "attribute": attribute,
-            "syncMode":  "INHERIT",
+            # FORCE: always update the local attribute from the upstream claim
+            "syncMode":  "FORCE",
         },
     }
     r = api("POST",
@@ -252,6 +274,40 @@ def add_idp_attribute_mapper(target_realm: str, idp_alias: str,
             token, json=payload)
     r.raise_for_status()
     print(f"  [OK]  IDP attribute mapper '{claim}' -> '{attribute}'")
+
+
+def enable_unmanaged_attributes(realm: str, token: str):
+    """Allow arbitrary user attributes (e.g. user_tier) in the realm's User Profile.
+
+    Keycloak 24+ enables the Declarative User Profile feature by default and blocks
+    any attribute not explicitly listed in the profile schema.  Setting
+    unmanagedAttributePolicy=ENABLED restores the legacy permissive behaviour, which
+    is the correct setting for a demo that relies on custom IDP-mapped attributes.
+    """
+    r = api("GET", f"/realms/{realm}/users/profile", token)
+    r.raise_for_status()
+    profile = r.json()
+    if profile.get("unmanagedAttributePolicy") == "ENABLED":
+        print(f"  [skip] unmanagedAttributePolicy already ENABLED in '{realm}'")
+        return
+    profile["unmanagedAttributePolicy"] = "ENABLED"
+    r2 = api("PUT", f"/realms/{realm}/users/profile", token, json=profile)
+    r2.raise_for_status()
+    print(f"  [OK]  unmanagedAttributePolicy=ENABLED in '{realm}'")
+
+
+def set_login_theme(realm: str, theme: str, token: str):
+    """Set the login page theme for a realm (idempotent)."""
+    r = api("GET", f"/realms/{realm}", token)
+    r.raise_for_status()
+    realm_data = r.json()
+    if realm_data.get("loginTheme") == theme:
+        print(f"  [skip] loginTheme already '{theme}' in '{realm}'")
+        return
+    realm_data["loginTheme"] = theme
+    r2 = api("PUT", f"/realms/{realm}", token, json=realm_data)
+    r2.raise_for_status()
+    print(f"  [OK]  loginTheme='{theme}' set in '{realm}'")
 
 
 def set_default_idp(realm: str, idp_alias: str, token: str):
@@ -309,12 +365,17 @@ def setup():
     print("\n[1/4] Creating webseal-sim realm (simulates on-prem Webseal / MyABCSSO)\n")
 
     create_realm("webseal-sim", "Webseal / MyABCSSO (Simulation)", token)
+    enable_unmanaged_attributes("webseal-sim", token)
+    set_login_theme("webseal-sim", "abc-dark", token)
 
     # IDP client that Keycloak SP will use to authenticate against Webseal
     webseal_proxy_secret = secrets.token_hex(20)
     create_client(
         "webseal-sim", "keycloak-abc-sp", webseal_proxy_secret,
-        redirect_uris=[f"{KC_PUBLIC_URL}/realms/abc-realm/broker/webseal-oidc/endpoint"],
+        redirect_uris=[
+            f"{KC_PUBLIC_URL}/realms/abc-realm/broker/webseal-oidc/endpoint",
+            f"{EXTERNAL_HOST}/*",   # required for post_logout_redirect_uri validation
+        ],
         token=token,
     )
 
@@ -334,11 +395,17 @@ def setup():
     print("\n[2/4] Creating abc-realm (Service Provider — sits in front of Domain APIs)\n")
 
     create_realm("abc-realm", "ABC Service Provider", token)
+    set_login_theme("abc-realm", "abc-dark", token)
+    enable_unmanaged_attributes("abc-realm", token)
 
     # oauth2-proxy client
     create_client(
         "abc-realm", "oauth2-proxy", PROXY_SECRET,
-        redirect_uris=[f"{EXTERNAL_HOST}/oauth2/callback", "http://localhost/oauth2/callback"],
+        redirect_uris=[
+            f"{EXTERNAL_HOST}/oauth2/callback",
+            "http://localhost/oauth2/callback",
+            f"{EXTERNAL_HOST}/*",   # required for post_logout_redirect_uri validation
+        ],
         token=token,
     )
 

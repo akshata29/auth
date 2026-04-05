@@ -35,6 +35,7 @@ from fastapi.responses import JSONResponse, Response
 OPA_URL          = os.getenv("OPA_URL",          "http://abc-opa:8181/v1/data/abc_authz/allow")
 ACCOUNTS_API_URL = os.getenv("ACCOUNTS_API_URL", "http://abc-accounts-api:8000")
 DOMAIN_API_URL   = os.getenv("DOMAIN_API_URL",   "http://abc-domain-api:8002")
+PORTAL_API_URL   = os.getenv("PORTAL_API_URL",   "http://abc-portal-api:8004")
 AUTHZ_SIGNING_KEY= os.getenv("AUTHZ_SIGNING_KEY", "dev-authz-key-change-in-production")
 REDIS_URL        = os.getenv("REDIS_URL",         "redis://abc-valkey:6379")
 
@@ -47,7 +48,7 @@ RATE_LIMITS: dict[str, Optional[int]] = {
 }
 
 # Paths that bypass all APIM enforcement
-PUBLIC_PATHS = {"/health", "/api/health"}
+PUBLIC_PATHS = {"/health", "/api/health", "/portal-api/health"}
 
 app = FastAPI(title="ABC APIM Simulation", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_headers=["*"], allow_methods=["*"])
@@ -181,6 +182,11 @@ async def apim_gateway(request: Request, call_next):
     # ── 2. Decode JWT claims ─────────────────────────────────────────────
     claims     = decode_jwt_claims(raw_token) if raw_token else {}
     user_tier  = claims.get("user_tier", "basic")
+    # Prefer preferred_username (e.g. "abc.user1") over the opaque sub UUID so
+    # the accounts-api lookup and all display/audit maps resolve correctly.
+    preferred_username = claims.get("preferred_username", "")
+    if preferred_username:
+        user_id = preferred_username
 
     # ── 3. Fetch account claims from Accounts API ────────────────────────
     accounts: list[str] = []
@@ -261,7 +267,10 @@ async def apim_gateway(request: Request, call_next):
         "x-rate-limit-remaining":  str(remaining),
     })
 
-    url = f"{DOMAIN_API_URL}{path}"
+    # Path-based routing: portal-api requests go to the Portal API service,
+    # everything else goes to the Domain API (legacy + demo endpoints).
+    target = PORTAL_API_URL if path.startswith("/portal-api/") else DOMAIN_API_URL
+    url = f"{target}{path}"
     if request.url.query:
         url += f"?{request.url.query}"
 

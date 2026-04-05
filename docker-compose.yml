@@ -22,6 +22,7 @@ services:
     depends_on:
       - abc-oauth2-proxy
       - abc-keycloak
+      - abc-portal
 
   # ── Session Store (Redis-compatible / Valkey) ──────────────────────────────
   abc-valkey:
@@ -60,6 +61,8 @@ services:
       KC_HOSTNAME_STRICT_HTTPS: "false"
       KC_HTTP_PORT: "8080"
       KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./docker/keycloak/themes:/opt/keycloak/themes:ro
     command: start-dev
     healthcheck:
       test: ["CMD-SHELL", "grep -q ':1F90 ' /proc/net/tcp 2>/dev/null || grep -q ':1F90 ' /proc/net/tcp6 2>/dev/null"]
@@ -123,6 +126,7 @@ services:
       OPA_URL: http://abc-opa:8181/v1/data/abc_authz/allow
       ACCOUNTS_API_URL: http://abc-accounts-api:8000
       DOMAIN_API_URL: http://abc-domain-api:8002
+      PORTAL_API_URL: http://abc-portal-api:8004
       AUTHZ_SIGNING_KEY: ${AUTHZ_SIGNING_KEY}
       REDIS_URL: redis://:${VALKEY_PASSWORD}@abc-valkey:6379
     depends_on:
@@ -193,6 +197,45 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  # ── Portal API — real-world backend for the React portal ──────────────────
+  # Brand-new FastAPI service powering the abc-portal React app.
+  # Trusts x-user-* headers injected by APIM — zero auth code.
+  abc-portal-api:
+    build:
+      context: ./portal-api
+    container_name: abc-portal-api
+    networks: [abc-net]
+    ports:
+      - "8004:8004"          # Direct health check access
+    depends_on:
+      abc-apim-sim:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8004/portal-api/health')\" 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── React Portal SPA — Vite dev server with HMR ───────────────────────────
+  # Serves the abc-portal React app at /portal/*.
+  # Source is mounted as a volume so file changes trigger instant HMR.
+  # HMR WebSocket: browser connects directly to abc.authstack.local:5173.
+  abc-portal:
+    build:
+      context: ./portal
+    container_name: abc-portal
+    networks: [abc-net]
+    ports:
+      - "5173:5173"          # Vite dev server + direct HMR WebSocket access
+    volumes:
+      - ./portal:/app          # Live source mount for HMR
+      - /app/node_modules      # Preserve container-built node_modules
+    environment:
+      - CHOKIDAR_USEPOLLING=true   # File-change polling inside Docker
+    depends_on:
+      - abc-oauth2-proxy
+      - abc-portal-api
 
 # ── Optional: Azure APIM Self-Hosted Gateway ──────────────────────────────
 # To use the real Azure APIM gateway instead of abc-apim-sim:

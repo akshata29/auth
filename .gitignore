@@ -66,3 +66,5 @@ npm-debug.log*
 locust_report*
 *.csv
 DEMO-GUIDE.md
+abc_authstack_deck.pptx
+generate_deck.py

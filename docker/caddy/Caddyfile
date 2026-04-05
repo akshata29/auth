@@ -6,8 +6,11 @@
 #   /oauth2/*          → oauth2-proxy (OIDC callback & sign-out)
 #   /api/*             → oauth2-proxy → APIM sim → Domain API   (auth-gated)
 #   /session-api/*     → oauth2-proxy → APIM sim                (auth-gated)
+#   /portal-api/*      → oauth2-proxy → APIM sim → Portal API   (auth-gated)
+#   /portal            → redirect to /portal/
+#   /portal/*          → abc-portal Vite dev server              (React SPA)
 #   /opa/*             → OPA REST API  (dev visibility only)
-#   /*                 → Frontend static files
+#   /*                 → Frontend static files (original demo)
 
 http://abc.authstack.local {
 
@@ -30,13 +33,29 @@ http://abc.authstack.local {
         reverse_proxy abc-oauth2-proxy:4180
     }
 
+    # ── Portal API — auth-gated, routed to abc-portal-api via APIM sim ────
+    handle /portal-api/* {
+        reverse_proxy abc-oauth2-proxy:4180
+    }
+
+    # ── React Portal SPA — Vite dev server ───────────────────────────────
+    # HMR WebSocket connects directly to abc.authstack.local:5173 (exposed
+    # port on the abc-portal container), so Caddy only handles HTTP here.
+    handle /portal {
+        redir /portal/ 301
+    }
+
+    handle /portal/* {
+        reverse_proxy abc-portal:5173
+    }
+
     # ── OPA Admin API (dev only — remove in production) ───────────────────
     handle /opa/* {
         uri strip_prefix /opa
         reverse_proxy abc-opa:8181
     }
 
-    # ── Frontend static SPA ───────────────────────────────────────────────
+    # ── Frontend static SPA (original demo) ──────────────────────────────
     handle {
         root * /srv/frontend
         file_server
